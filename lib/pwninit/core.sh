@@ -38,7 +38,7 @@ Options:
 
 clibc_args:
   -M|--manual <libs_dir>
-  -W|--two <ld> <libc> [ext...]
+  -W|--two [--auto-missing] <ld> <libc> [ext...]
   -U|--ubuntu <ver|deb_url|deb_path> [...]
   -D|--docker <dockerfile_path> [context]
   <ver> (glibc-all-in-one mode)
@@ -47,6 +47,7 @@ Examples:
   pwninit ./pwn
   pwninit ./pwn -U 2.39
   pwninit --skip-venv-check ./pwn -M ./libs
+  pwninit --only-libc ./pwn -W --auto-missing ./ld-linux-x86-64.so.2 ./libc.so.6
   pwninit --only-libc ./pwn -W ./ld-linux-x86-64.so.2 ./libc.so.6
   pwninit --debug --only-libc ./pwn -D ./Dockerfile
 EOF
@@ -102,8 +103,8 @@ pwninit_run_checksec() {
     if [[ -n "$py" ]] && "$py" -c "import pwnlib" >/dev/null 2>&1; then
       if ! "$py" -m pwnlib.commandline.checksec "$binary"; then
         # 最后兜底：直接用 pwntools API 输出 checksec 字段
-        "$py" -c 'import sys; from pwn import ELF; print(ELF(sys.argv[1]).checksec())' "$binary" \
-          || pwninit_warn "Python pwntools checksec fallback returned non-zero"
+        "$py" -c 'import sys; from pwn import ELF; print(ELF(sys.argv[1]).checksec())' "$binary" ||
+          pwninit_warn "Python pwntools checksec fallback returned non-zero"
       fi
     else
       pwninit_warn "checksec not found (tried venv/global checksec, pwn, and python pwnlib)."
@@ -139,6 +140,7 @@ pwninit_generate_exp() {
 
   cat >"$output" <<EOF
 #!/usr/bin/env python3
+# pyright: reportWildcardImportFromLibrary=false
 from pwn import *
 
 context(os="linux", arch="${arch}", log_level="debug")
@@ -150,13 +152,43 @@ if args.REMOTE:
     io = remote("127.0.0.1", 8080)
 else:
     io = process(binary)
+    context.terminal = [os.path.expanduser('~/.local/bin/kitty-gdb')]
 
+# fmt: off
+# [+] ========== 常用函数定义 ========== [+]
+s       = lambda data               : io.send(data)
+sa      = lambda delim, data        : io.sendafter(str(delim), data)
+sl      = lambda data               : io.sendline(data)
+sla     = lambda delim, data        : io.sendlineafter(str(delim), data)
+r       = lambda num=4096           : io.recv(num)
+rl      = lambda                    : io.recvline()
+ru      = lambda delims, drop=False : io.recvuntil(delims, drop)
+itr     = lambda                    : io.interactive()
+uu32    = lambda data               : u32(data.ljust(4, b'\\x00'))
+uu64    = lambda data               : u64(data.ljust(8, b'\\x00'))
+leak    = lambda name, addr         : log.success('{} ======== > {:#x}'.format(name, addr))
+p       = lambda name,data          : print("{} ======== > {}".format(name,data))
+
+# [+] ========== 常用泄露函数 ========== [+]
+l64     = lambda                    : u64(io.recvuntil(b"\\x7f")[-6:].ljust(8, b"\\x00"))
+l32     = lambda                    : u32(io.recvuntil(b"\\xf7")[-4:].ljust(4, b"\\x00"))
+l64_no  = lambda                    : u64(io.recv(6).ljust(8, b'\\x00'))
+# fmt: on
+
+def bug():
+  gdb.attach(io)
+  pause()
+
+def P():
+  pause()
+
+def pulsh():
+  sleep(0.5)
+#  [+] ========== Exploit 开始 ========== [+]
 def exp():
-    pass
 
-if __name__ == "__main__":
-    exp()
-    io.interactive()
+exp()
+itr()
 EOF
 
   chmod +x -- "$output"
@@ -175,50 +207,50 @@ pwninit_main() {
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      -h|--help)
-        pwninit_usage
-        return 0
-        ;;
-      --skip-venv-check)
-        skip_venv_check=1
-        shift
-        ;;
-      --debug)
-        debug_mode=1
-        shift
-        ;;
-      --skip-checksec)
-        skip_checksec=1
-        shift
-        ;;
-      --skip-exp)
-        skip_exp=1
-        shift
-        ;;
-      --force-exp)
-        force_exp=1
-        shift
-        ;;
-      --only-init)
-        only_init=1
-        shift
-        ;;
-      --only-libc)
-        only_libc=1
-        shift
-        ;;
-      --)
-        shift
-        break
-        ;;
-      -*)
-        pwninit_die "Unknown option before binary: $1"
-        ;;
-      *)
-        binary="$1"
-        shift
-        break
-        ;;
+    -h | --help)
+      pwninit_usage
+      return 0
+      ;;
+    --skip-venv-check)
+      skip_venv_check=1
+      shift
+      ;;
+    --debug)
+      debug_mode=1
+      shift
+      ;;
+    --skip-checksec)
+      skip_checksec=1
+      shift
+      ;;
+    --skip-exp)
+      skip_exp=1
+      shift
+      ;;
+    --force-exp)
+      force_exp=1
+      shift
+      ;;
+    --only-init)
+      only_init=1
+      shift
+      ;;
+    --only-libc)
+      only_libc=1
+      shift
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      pwninit_die "Unknown option before binary: $1"
+      ;;
+    *)
+      binary="$1"
+      shift
+      break
+      ;;
     esac
   done
 

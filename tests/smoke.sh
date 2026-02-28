@@ -43,6 +43,17 @@ assert_contains() {
   grep -Fq -- "$needle" <<<"$haystack" || fail "$msg (missing '$needle')"
 }
 
+assert_symlink_target() {
+  local path="$1"
+  local expected="$2"
+  local msg="$3"
+  local actual
+
+  [[ -L "$path" ]] || fail "$msg (not a symlink: '$path')"
+  actual="$(readlink -- "$path")"
+  [[ "$actual" == "$expected" ]] || fail "$msg (expected='$expected', actual='$actual')"
+}
+
 detect_host_libs() {
   local out
   out="$(ldd /bin/true 2>/dev/null || true)"
@@ -126,6 +137,54 @@ test_manual_mode() {
   ok "manual mode (-M/--manual)"
 }
 
+test_manual_mode_nested_libc() {
+  local case_dir="$WORK_DIR/d_mode_nested"
+  local src_dir="$case_dir/src"
+  local bin="$case_dir/true_d_nested"
+
+  mkdir -p -- "$src_dir/usr/lib"
+  cp -- /bin/true "$bin"
+
+  cp -fL -- "$HOST_LD" "$src_dir/usr/lib/ld-2.39.so"
+  cp -fL -- "$HOST_LIBC" "$src_dir/usr/lib/libc-2.39.so"
+
+  "$CLIBC_BIN" "$bin" --manual "$src_dir"
+
+  local interp rpath
+  interp="$(patchelf --print-interpreter "$bin")"
+  rpath="$(patchelf --print-rpath "$bin")"
+
+  assert_eq "$case_dir/libs/usr/lib/ld-2.39.so" "$interp" "D nested mode interpreter mismatch"
+  assert_contains "$rpath" "\$ORIGIN/libs" "D nested mode rpath missing libs root"
+  assert_contains "$rpath" "\$ORIGIN/libs/usr/lib" "D nested mode rpath missing nested dir"
+  assert_file_exists "$case_dir/libs/libc.so.6" "D nested mode libc.so.6 missing/broken"
+  assert_symlink_target "$case_dir/libs/libc.so.6" "usr/lib/libc-2.39.so" "D nested mode libc symlink mismatch"
+
+  "$bin" >/dev/null
+  ok "manual mode nested libc"
+}
+
+test_manual_mode_generic_soname_fix() {
+  local case_dir="$WORK_DIR/d_mode_soname"
+  local src_dir="$case_dir/src"
+  local bin="$case_dir/true_d_soname"
+  local ld_name
+
+  mkdir -p -- "$src_dir"
+  cp -- /bin/true "$bin"
+  patchelf --add-needed libcustom.so.2 "$bin"
+
+  ld_name="$(basename -- "$HOST_LD")"
+  cp -fL -- "$HOST_LD" "$src_dir/$ld_name"
+  cp -fL -- "$HOST_LIBC" "$src_dir/libc.so.6"
+  cp -fL -- "$HOST_LIBC" "$src_dir/libcustom.so.2.1"
+
+  "$CLIBC_BIN" "$bin" --manual "$src_dir" >/dev/null
+
+  assert_symlink_target "$case_dir/libs/libcustom.so.2" "libcustom.so.2.1" "D mode generic soname symlink mismatch"
+  ok "manual mode generic soname fix"
+}
+
 test_ubuntu_mode() {
   command -v dpkg-deb >/dev/null 2>&1 || {
     skip "ubuntu mode (dpkg-deb missing)"
@@ -195,6 +254,85 @@ test_aio_mode() {
 
   "$bin" >/dev/null
   ok "AIO mode (legacy positional version)"
+}
+
+test_aio_old_list_mode() {
+  local case_dir="$WORK_DIR/aio_old_mode"
+  local aio_dir="$case_dir/aio"
+  local bin="$case_dir/true_aio_old"
+  local ver="2.36"
+  local selected="${ver}-0ubuntu4_${AIO_ARCH_DIR}"
+
+  mkdir -p -- "$aio_dir/libs" "$case_dir"
+  cp -- /bin/true "$bin"
+  printf '%s\n' "$selected" >"$aio_dir/old_list"
+
+  cat >"$aio_dir/download_old" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+sel="\$1"
+mkdir -p -- "libs/\$sel"
+cp -fL -- "$HOST_LD" "libs/\$sel/$AIO_DEFAULT_LD"
+cp -fL -- "$HOST_LIBC" "libs/\$sel/libc.so.6"
+printf '%s\n' "\$sel" > ".old_download_called"
+EOF
+  chmod +x -- "$aio_dir/download_old"
+
+  GLIBC_AIO_DIR="$aio_dir" "$CLIBC_BIN" "$bin" "$ver"
+
+  local interp rpath called
+  interp="$(patchelf --print-interpreter "$bin")"
+  rpath="$(patchelf --print-rpath "$bin")"
+  called="$(cat -- "$aio_dir/.old_download_called")"
+
+  assert_eq "$selected" "$called" "AIO old_download selected version mismatch"
+  assert_eq "$aio_dir/libs/$selected/$AIO_DEFAULT_LD" "$interp" "AIO old_list interpreter mismatch"
+  assert_eq "$aio_dir/libs/$selected" "$rpath" "AIO old_list rpath mismatch"
+  assert_file_exists "$aio_dir/libs/$selected/libc.so.6" "AIO old_list libc missing"
+
+  "$bin" >/dev/null
+  ok "AIO mode old_list fallback"
+}
+
+test_aio_multiple_candidates_noninteractive() {
+  local case_dir="$WORK_DIR/aio_multi_mode"
+  local aio_dir="$case_dir/aio"
+  local bin="$case_dir/true_aio_multi"
+  local ver="2.36"
+  local selected1="${ver}-0ubuntu4_${AIO_ARCH_DIR}"
+  local selected2="${ver}-0ubuntu4.1_${AIO_ARCH_DIR}"
+
+  mkdir -p -- "$aio_dir/libs" "$case_dir"
+  cp -- /bin/true "$bin"
+  cat >"$aio_dir/list" <<EOF
+$selected1
+$selected2
+EOF
+
+  cat >"$aio_dir/download" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+sel="\$1"
+mkdir -p -- "libs/\$sel"
+cp -fL -- "$HOST_LD" "libs/\$sel/$AIO_DEFAULT_LD"
+cp -fL -- "$HOST_LIBC" "libs/\$sel/libc.so.6"
+printf '%s\n' "\$sel" > ".download_called"
+EOF
+  chmod +x -- "$aio_dir/download"
+
+  GLIBC_AIO_DIR="$aio_dir" "$CLIBC_BIN" "$bin" "$ver" >/dev/null
+
+  local interp rpath called
+  interp="$(patchelf --print-interpreter "$bin")"
+  rpath="$(patchelf --print-rpath "$bin")"
+  called="$(cat -- "$aio_dir/.download_called")"
+
+  assert_eq "$selected1" "$called" "AIO multi non-interactive should select first candidate"
+  assert_eq "$aio_dir/libs/$selected1/$AIO_DEFAULT_LD" "$interp" "AIO multi interpreter mismatch"
+  assert_eq "$aio_dir/libs/$selected1" "$rpath" "AIO multi rpath mismatch"
+
+  "$bin" >/dev/null
+  ok "AIO mode multi candidate non-interactive"
 }
 
 test_list_mode() {
@@ -306,7 +444,7 @@ test_pwninit_integration() {
 }
 
 main() {
-  require_cmd bash file ldd patchelf awk grep cp ln rm mktemp
+  require_cmd bash file ldd patchelf awk grep cp ln rm mktemp readlink
   [[ -x "$CLIBC_BIN" ]] || fail "entrypoint not executable: $CLIBC_BIN"
   [[ -x "$PWNINIT_BIN" ]] || fail "entrypoint not executable: $PWNINIT_BIN"
 
@@ -323,10 +461,14 @@ main() {
   test_list_mode
   test_two_mode
   test_manual_mode
+  test_manual_mode_nested_libc
+  test_manual_mode_generic_soname_fix
   test_ubuntu_mode
   test_legacy_mode_rejected
   test_docker_mode_optional
   test_aio_mode
+  test_aio_old_list_mode
+  test_aio_multiple_candidates_noninteractive
   test_pwninit_integration
 
   printf '\n[+] Tests passed: %d, skipped: %d\n' "$PASS_COUNT" "$SKIP_COUNT"

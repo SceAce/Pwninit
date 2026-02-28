@@ -4,6 +4,94 @@ set -euo pipefail
 CLIBC_UBUNTU_MAIN_POOL_URL="${CLIBC_UBUNTU_MAIN_POOL_URL:-https://archive.ubuntu.com/ubuntu/pool/main/g/glibc}"
 CLIBC_UBUNTU_DDEB_POOL_URL="${CLIBC_UBUNTU_DDEB_POOL_URL:-https://ddebs.ubuntu.com/pool/main/g/glibc}"
 
+clibc_glibc_series_from_version_str() {
+  local v="$1"
+  if [[ "$v" =~ ^([0-9]+\.[0-9]+) ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  return 1
+}
+
+clibc_is_elf_file() {
+  local p="$1"
+  [[ -f "$p" ]] || return 1
+  local info
+  info="$(file -b -- "$p" 2>/dev/null || true)"
+  [[ "$info" == *"ELF "* ]]
+}
+
+clibc_is_glibc_elf_ref_file() {
+  local p="$1"
+  local bn
+  bn="$(basename -- "$p")"
+  case "$bn" in
+    libc.so.6|libc-*.so*|ld-*.so*|ld-linux*.so*)
+      clibc_is_elf_file "$p"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+clibc_extract_ubuntu_pkg_version_from_elf() {
+  local p="$1"
+  strings -a -- "$p" 2>/dev/null |
+    grep -Eo '[0-9]+\.[0-9]+-[0-9A-Za-z.+:~]*ubuntu[0-9A-Za-z.+:~]*' |
+    sort -uV |
+    tail -n 1
+}
+
+clibc_extract_glibc_series_from_elf() {
+  local p="$1"
+  strings -a -- "$p" 2>/dev/null |
+    grep -Eo 'GLIBC_[0-9]+\.[0-9]+' |
+    sed 's/^GLIBC_//' |
+    sort -V |
+    tail -n 1
+}
+
+clibc_ubuntu_guess_version_from_elf() {
+  local p="$1"
+  local v series bn
+
+  [[ -f "$p" ]] || return 1
+  bn="$(basename -- "$p")"
+
+  # 先尝试提取完整 Ubuntu 包版本，如 2.35-0ubuntu3.8
+  v="$(clibc_extract_ubuntu_pkg_version_from_elf "$p" || true)"
+  if [[ -n "$v" ]]; then
+    printf '%s\n' "$v"
+    return 0
+  fi
+
+  # 再尝试文件名中的版本
+  if [[ "$bn" =~ ^libc-([0-9]+\.[0-9]+(-[0-9A-Za-z.+:~]+)?)\.so ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  if [[ "$bn" =~ ^ld-([0-9]+\.[0-9]+(-[0-9A-Za-z.+:~]+)?)\.so ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+
+  # 最后回退到 GLIBC_2.xx 的 series
+  series="$(clibc_extract_glibc_series_from_elf "$p" || true)"
+  if [[ -n "$series" ]]; then
+    printf '%s\n' "$series"
+    return 0
+  fi
+
+  return 1
+}
+
+clibc_is_deb_package() {
+  local p="$1"
+  [[ -f "$p" ]] || return 1
+  dpkg-deb -I "$p" >/dev/null 2>&1
+}
+
 clibc_is_http_url() {
   [[ "$1" == http://* || "$1" == https://* ]]
 }
@@ -28,6 +116,39 @@ clibc_effective_proxy() {
 clibc_ubuntu_cache_dir() {
   local aio_root="${GLIBC_AIO_DIR:-$HOME/CTF_PWN/tools/glibc-all-in-one}"
   printf '%s\n' "${CLIBC_UBUNTU_CACHE_DIR:-$aio_root/Ubuntu_Download}"
+}
+
+clibc_ubuntu_cache_bucket_from_pkg_name() {
+  local name="$1"
+  local deb_arch="$2"
+
+  if [[ "$name" =~ ^[^_]+_([^_]+)_([^_.]+)\.(deb|ddeb)$ ]]; then
+    local ver="${BASH_REMATCH[1]}"
+    local arch="${BASH_REMATCH[2]}"
+    if [[ "$arch" == "all" ]]; then
+      arch="$deb_arch"
+    fi
+    printf '%s_%s\n' "$ver" "$arch"
+    return 0
+  fi
+  return 1
+}
+
+clibc_ubuntu_cache_bucket_from_refs() {
+  local deb_arch="$1"
+  shift
+  local ref base bucket
+
+  for ref in "$@"; do
+    base="$(basename -- "${ref%%\?*}")"
+    bucket="$(clibc_ubuntu_cache_bucket_from_pkg_name "$base" "$deb_arch" || true)"
+    if [[ -n "$bucket" ]]; then
+      printf '%s\n' "$bucket"
+      return 0
+    fi
+  done
+
+  printf '%s\n' "manual_${deb_arch}"
 }
 
 clibc_prepare_cache_dir_ubuntu() {
@@ -200,7 +321,7 @@ clibc_ubuntu_resolve_version_refs() {
 # 参数:
 #   $1 local_libs
 #   $2 deb_arch (amd64/i386)
-#   $3... refs: ver 或 deb url/path 列表
+#   $3... refs: ver / deb url/path / libc-or-ld-elf
 clibc_mode_ubuntu() {
   local local_libs="$1"
   local deb_arch="$2"
@@ -209,11 +330,24 @@ clibc_mode_ubuntu() {
   clibc_require_cmd dpkg-deb mktemp grep sort tail
 
   local -a refs=()
-  if [[ $# -eq 1 ]] && ! clibc_is_http_url "$1" && [[ ! -f "$1" ]]; then
-    local ver="$1"
-    while IFS= read -r ref; do
-      [[ -n "$ref" ]] && refs+=("$ref")
-    done < <(clibc_ubuntu_resolve_version_refs "$ver" "$deb_arch")
+  if [[ $# -eq 1 ]]; then
+    if ! clibc_is_http_url "$1" && [[ ! -f "$1" ]]; then
+      local ver="$1"
+      while IFS= read -r ref; do
+        [[ -n "$ref" ]] && refs+=("$ref")
+      done < <(clibc_ubuntu_resolve_version_refs "$ver" "$deb_arch")
+    elif [[ -f "$1" ]] && clibc_is_glibc_elf_ref_file "$1" && ! clibc_is_deb_package "$1"; then
+      local elf_ref inferred_ver
+      elf_ref="$(clibc_realpath "$1")"
+      inferred_ver="$(clibc_ubuntu_guess_version_from_elf "$elf_ref" || true)"
+      [[ -n "$inferred_ver" ]] || clibc_die "Ubuntu mode: cannot infer version from ELF reference: $elf_ref"
+      clibc_log "Ubuntu mode inferred version from ELF reference: $elf_ref -> $inferred_ver"
+      while IFS= read -r ref; do
+        [[ -n "$ref" ]] && refs+=("$ref")
+      done < <(clibc_ubuntu_resolve_version_refs "$inferred_ver" "$deb_arch")
+    else
+      refs=("$@")
+    fi
   else
     refs=("$@")
   fi
@@ -225,8 +359,11 @@ clibc_mode_ubuntu() {
     clibc_log "Ubuntu mode proxy enabled: $proxy_for_log"
   fi
 
-  local cache_dir
-  cache_dir="$(clibc_prepare_cache_dir_ubuntu "$(clibc_ubuntu_cache_dir)" "Ubuntu_Download")"
+  local cache_root cache_bucket cache_dir
+  cache_root="$(clibc_prepare_cache_dir_ubuntu "$(clibc_ubuntu_cache_dir)" "Ubuntu_Download")"
+  cache_bucket="$(clibc_ubuntu_cache_bucket_from_refs "$deb_arch" "${refs[@]}")"
+  cache_dir="$cache_root/$cache_bucket"
+  mkdir -p -- "$cache_dir/pkgs"
   clibc_log "Ubuntu package cache: $cache_dir"
 
   local tmp pkg_dir ext_dir
@@ -241,7 +378,7 @@ clibc_mode_ubuntu() {
     pkg=""
     if clibc_is_http_url "$ref"; then
       clibc_is_ubuntu_official_url "$ref" || clibc_die "Ubuntu mode only allows ubuntu.com URLs: $ref"
-      cached_pkg="$cache_dir/$(basename -- "${ref%%\?*}")"
+      cached_pkg="$cache_dir/pkgs/$(basename -- "${ref%%\?*}")"
       if [[ -f "$cached_pkg" ]] && dpkg-deb -I "$cached_pkg" >/dev/null 2>&1; then
         clibc_log "Using cached Ubuntu package: $cached_pkg"
       else
@@ -271,7 +408,7 @@ clibc_mode_ubuntu() {
       }
       pkg="$(clibc_realpath "$ref")"
 
-      cached_pkg="$cache_dir/$(basename -- "$pkg")"
+      cached_pkg="$cache_dir/pkgs/$(basename -- "$pkg")"
       if [[ -f "$cached_pkg" ]] && dpkg-deb -I "$cached_pkg" >/dev/null 2>&1; then
         clibc_log "Using cached Ubuntu package: $cached_pkg"
         pkg="$cached_pkg"

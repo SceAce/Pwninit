@@ -11,7 +11,7 @@ clibc_is_debug() {
 }
 clibc_debug() {
   if clibc_is_debug; then
-    printf '[D] %s\n' "$*"
+    printf '[D] %s\n' "$*" >&2
   fi
 }
 clibc_die() {
