@@ -40,8 +40,9 @@ pwninit_usage() {
   --skip-checksec    跳过 checksec
   --skip-exp         不生成 exp.py
   --force-exp        如果 exp.py 已存在则覆盖
+  -i, --wizard       进入交互式 libc 切换向导
   --only-init        只做初始化，不执行 libc patch
-  --only-libc        只执行 libc patch，需要提供 libc 参数
+  --only-libc        只执行 libc patch；不提供参数时进入交互式向导
   -h, --help         显示帮助
 
 libc 参数:
@@ -56,6 +57,7 @@ libc 参数:
 
 示例:
   pwninit ./pwn
+  pwninit --wizard ./pwn
   pwninit ./pwn --libc ./libc.so.6
   pwninit ./pwn --libc ./libc.so.6 --libc-index 2
   pwninit ./pwn ./libc.so.6
@@ -210,6 +212,192 @@ EOF
   pwninit_ok "已生成 exp.py"
 }
 
+pwninit_is_yes() {
+  case "${1:-}" in
+    y|Y|yes|YES|Yes|1|true|TRUE|on|ON) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+pwninit_prompt() {
+  local outvar="$1"
+  local text="$2"
+  local default="${3:-}"
+  local __pwninit_prompt_value=""
+  local read_ok=0
+
+  if [[ -n "$default" ]]; then
+    printf '%s [%s]: ' "$text" "$default" >&2
+  else
+    printf '%s: ' "$text" >&2
+  fi
+
+  if read -r __pwninit_prompt_value; then
+    read_ok=1
+  else
+    __pwninit_prompt_value=""
+  fi
+  [[ -n "$__pwninit_prompt_value" ]] || __pwninit_prompt_value="$default"
+  printf -v "$outvar" '%s' "$__pwninit_prompt_value"
+  [[ "$read_ok" -eq 1 || -n "$__pwninit_prompt_value" ]]
+}
+
+pwninit_prompt_required() {
+  local outvar="$1"
+  local text="$2"
+  local default="${3:-}"
+  local input=""
+
+  while true; do
+    if ! pwninit_prompt input "$text" "$default"; then
+      pwninit_die "输入已结束，无法继续读取: $text"
+    fi
+    if [[ -n "$input" ]]; then
+      printf -v "$outvar" '%s' "$input"
+      return 0
+    fi
+    pwninit_warn "该项不能为空。"
+  done
+}
+
+pwninit_prompt_yes_no() {
+  local outvar="$1"
+  local text="$2"
+  local default="${3:-n}"
+  local input=""
+
+  pwninit_prompt input "$text (y/n)" "$default"
+  if pwninit_is_yes "$input"; then
+    printf -v "$outvar" '%s' "1"
+  else
+    printf -v "$outvar" '%s' "0"
+  fi
+}
+
+pwninit_first_glob() {
+  local dir="$1"
+  shift
+  local p found
+  for p in "$@"; do
+    while IFS= read -r -d '' found; do
+      printf '%s\n' "$found"
+      return 0
+    done < <(find "$dir" -maxdepth 1 -type f -name "$p" -print0 2>/dev/null | sort -z)
+  done
+  return 1
+}
+
+pwninit_binary_dir() {
+  local binary="$1"
+  local real
+  real="$(realpath -- "$binary" 2>/dev/null || printf '%s\n' "$binary")"
+  dirname -- "$real"
+}
+
+pwninit_wizard_build_args() {
+  local outvar="$1"
+  local -n out_ref="$outvar"
+  local binary="$2"
+  local binary_dir default_ld default_libc default_libs default_docker
+  local choice value value2 value3 auto_missing
+  local -a args=()
+
+  binary_dir="$(pwninit_binary_dir "$binary")"
+  default_ld="$(pwninit_first_glob "$binary_dir" 'ld-linux*.so*' 'ld-*.so*' 2>/dev/null || true)"
+  default_libc="$(pwninit_first_glob "$binary_dir" 'libc.so.6' 'libc-*.so*' '*libc*.so*' 2>/dev/null || true)"
+  default_libs=""
+  [[ -d "$binary_dir/libs" ]] && default_libs="$binary_dir/libs"
+  default_docker=""
+  [[ -f "$binary_dir/Dockerfile" ]] && default_docker="$binary_dir/Dockerfile"
+
+  printf '\n' >&2
+  pwninit_info "libc 切换向导"
+  printf '  0) 跳过 libc 切换\n' >&2
+  printf '  1) 只给 libc，自动从 glibc-all-in-one 查找 ld\n' >&2
+  printf '  2) 手动指定 ld + libc\n' >&2
+  printf '  3) 扫描整个依赖目录\n' >&2
+  printf '  4) Ubuntu 版本 / deb / libc 文件\n' >&2
+  printf '  5) Dockerfile / libc 文件\n' >&2
+  printf '  6) glibc-all-in-one 版本号\n' >&2
+  pwninit_prompt choice "请选择模式" "0"
+
+  case "$choice" in
+    0|"")
+      args=()
+      ;;
+    1)
+      pwninit_prompt_required value "libc 文件路径" "$default_libc"
+      args=(--libc "$value")
+      pwninit_prompt value2 "如果有多个匹配，指定序号或版本片段；留空则自动/交互选择" ""
+      if [[ -n "$value2" ]]; then
+        if [[ "$value2" =~ ^[0-9]+$ ]]; then
+          args+=(--libc-index "$value2")
+        else
+          args+=(--libc-version "$value2")
+        fi
+      fi
+      ;;
+    2)
+      pwninit_prompt_required value "ld 文件路径" "$default_ld"
+      pwninit_prompt_required value2 "libc 文件路径" "$default_libc"
+      pwninit_prompt_yes_no auto_missing "是否自动补齐缺失依赖库" "n"
+      if [[ "$auto_missing" == "1" ]]; then
+        args=(-W --auto-missing "$value" "$value2")
+      else
+        args=(-W "$value" "$value2")
+      fi
+      pwninit_prompt value3 "额外库文件（多个用空格分隔，留空跳过）" ""
+      if [[ -n "$value3" ]]; then
+        # shellcheck disable=SC2206
+        local -a extra=($value3)
+        args+=("${extra[@]}")
+      fi
+      ;;
+    3)
+      pwninit_prompt_required value "依赖目录路径" "$default_libs"
+      args=(-M "$value")
+      ;;
+    4)
+      pwninit_prompt_required value "Ubuntu 版本 / deb URL / deb 路径 / libc 文件" "$default_libc"
+      args=(-U "$value")
+      ;;
+    5)
+      pwninit_prompt_required value "Dockerfile 路径 / libc 文件" "$default_docker"
+      args=(-D "$value")
+      pwninit_prompt value2 "Docker build context（留空使用 Dockerfile 所在目录）" ""
+      [[ -z "$value2" ]] || args+=("$value2")
+      ;;
+    6)
+      pwninit_prompt_required value "glibc-all-in-one 版本号或片段" ""
+      args=("$value")
+      ;;
+    *)
+      pwninit_die "无效选择: $choice"
+      ;;
+  esac
+
+  out_ref=("${args[@]}")
+}
+
+pwninit_offer_wizard_after_init() {
+  local outvar="$1"
+  local -n out_ref="$outvar"
+  local binary="$2"
+  local answer=0
+
+  [[ -t 0 ]] || {
+    out_ref=()
+    return 0
+  }
+
+  pwninit_prompt_yes_no answer "是否进入 libc 切换向导" "n"
+  if [[ "$answer" == "1" ]]; then
+    pwninit_wizard_build_args "$outvar" "$binary"
+  else
+    out_ref=()
+  fi
+}
+
 pwninit_main() {
   local skip_venv_check=0
   local skip_checksec=0
@@ -218,6 +406,7 @@ pwninit_main() {
   local debug_mode=0
   local only_init=0
   local only_libc=0
+  local wizard_mode=0
   local binary=""
 
   case "${1:-}" in
@@ -276,6 +465,10 @@ pwninit_main() {
       force_exp=1
       shift
       ;;
+    -i | --wizard)
+      wizard_mode=1
+      shift
+      ;;
     --only-init)
       only_init=1
       shift
@@ -314,7 +507,7 @@ pwninit_main() {
 
   local -a libc_args=("$@")
   if [[ "$only_libc" -eq 1 && "${#libc_args[@]}" -eq 0 ]]; then
-    pwninit_die "--only-libc 需要提供 libc 参数"
+    wizard_mode=1
   fi
 
   if [[ "$only_libc" -ne 1 ]]; then
@@ -331,6 +524,12 @@ pwninit_main() {
     if [[ "$skip_exp" -ne 1 ]]; then
       pwninit_generate_exp "$binary" "$force_exp"
     fi
+  fi
+
+  if [[ "$only_init" -ne 1 && "$wizard_mode" -eq 1 && "${#libc_args[@]}" -eq 0 ]]; then
+    pwninit_wizard_build_args libc_args "$binary"
+  elif [[ "$only_init" -ne 1 && "${#libc_args[@]}" -eq 0 ]]; then
+    pwninit_offer_wizard_after_init libc_args "$binary"
   fi
 
   if [[ "$only_init" -ne 1 && "${#libc_args[@]}" -gt 0 ]]; then

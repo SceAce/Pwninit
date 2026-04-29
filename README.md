@@ -69,6 +69,38 @@ pwninit ./chall -W ./ld-linux-x86-64.so.2 ./libc.so.6
 pwninit --only-libc ./chall -W ./ld-linux-x86-64.so.2 ./libc.so.6
 ```
 
+### 交互式向导
+
+如果不想记完整参数，可以使用向导：
+
+```bash
+pwninit --wizard ./chall
+```
+
+或短参数：
+
+```bash
+pwninit -i ./chall
+```
+
+向导会让你选择：
+
+- 跳过 libc 切换
+- 只给 libc，自动查找 ld
+- 手动指定 ld + libc
+- 扫描整个依赖目录
+- Ubuntu 版本 / deb / libc 文件
+- Dockerfile / libc 文件
+- glibc-all-in-one 版本号
+
+只想做 libc patch，也可以这样：
+
+```bash
+pwninit --only-libc ./chall
+```
+
+在真实终端里直接运行 `pwninit ./chall` 时，初始化结束后会询问是否进入 libc 切换向导；默认选择是不进入，避免脚本环境被意外卡住。
+
 ## 推荐模式
 
 ### 1. 题目给了完整 libs 目录
@@ -402,6 +434,8 @@ PWNINIT_TEST_DOCKER=1 tests/smoke.sh
 - 安全配置解析
 - `-W` 两文件模式
 - `-W` 参数顺序写反自动纠正
+- 交互式向导
+- 非交互初始化不会被向导卡住
 - 旧错误软链接修复
 - loader 权限修复
 - 单 libc 模式

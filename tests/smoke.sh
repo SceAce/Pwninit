@@ -197,6 +197,29 @@ test_two_mode_autofixes_swapped_order_and_bad_link() {
   ok "two mode autofixes swapped order and stale symlink"
 }
 
+test_wizard_two_mode() {
+  local case_dir="$WORK_DIR/wizard_two"
+  local src_dir="$case_dir/src"
+  local bin="$case_dir/true_wizard"
+
+  mkdir -p -- "$src_dir"
+  cp -- /bin/true "$bin"
+  cp -fL -- "$HOST_LD" "$src_dir/ld-linux-x86-64.so.2"
+  cp -fL -- "$HOST_LIBC" "$src_dir/libc.so.6"
+
+  printf '2\n%s\n%s\nn\n\n' "$src_dir/ld-linux-x86-64.so.2" "$src_dir/libc.so.6" |
+    "$PWNINIT_BIN" --wizard --skip-venv-check --skip-checksec --skip-exp "$bin" >/dev/null
+
+  local interp rpath
+  interp="$(patchelf --print-interpreter "$bin")"
+  rpath="$(patchelf --print-rpath "$bin")"
+  assert_eq "$case_dir/libs/ld-linux-x86-64.so.2" "$interp" "wizard two mode interpreter mismatch"
+  assert_eq "\$ORIGIN/libs" "$rpath" "wizard two mode rpath mismatch"
+
+  "$bin" >/dev/null
+  ok "interactive wizard two mode"
+}
+
 test_auto_missing_prefers_aio() {
   local case_dir="$WORK_DIR/auto_missing_aio"
   local aio_dir="$case_dir/aio"
@@ -753,8 +776,25 @@ test_pwninit_integration() {
   ok "pwninit integration"
 }
 
+test_pwninit_noninteractive_init_without_libc_args() {
+  local case_dir="$WORK_DIR/pwninit_noninteractive"
+  local bin="$case_dir/true_plain"
+
+  mkdir -p -- "$case_dir"
+  cp -- /bin/true "$bin"
+
+  (
+    cd "$case_dir"
+    timeout 5s "$PWNINIT_BIN" --skip-venv-check --skip-checksec --skip-exp ./true_plain >/dev/null
+  )
+
+  [[ ! -d "$case_dir/libs" ]] || fail "non-interactive init unexpectedly entered libc patch flow"
+  "$bin" >/dev/null
+  ok "pwninit non-interactive init without libc args"
+}
+
 main() {
-  require_cmd bash file ldd patchelf awk grep cp ln rm mktemp readlink sha256sum
+  require_cmd bash file ldd patchelf awk grep cp ln rm mktemp readlink sha256sum timeout
   [[ -x "$PWNINIT_BIN" ]] || fail "entrypoint not executable: $PWNINIT_BIN"
 
   detect_host_libs
@@ -773,6 +813,7 @@ main() {
   test_two_mode
   test_two_mode_repairs_loader_permission
   test_two_mode_autofixes_swapped_order_and_bad_link
+  test_wizard_two_mode
   test_auto_missing_prefers_aio
   test_single_libc_mode_from_aio
   test_single_libc_mode_selects_candidate
@@ -787,6 +828,7 @@ main() {
   test_aio_old_list_mode
   test_aio_multiple_candidates_noninteractive
   test_pwninit_integration
+  test_pwninit_noninteractive_init_without_libc_args
   test_doctor_mode
   test_backup_restore_mode
   test_exec_probe_reports_signal
