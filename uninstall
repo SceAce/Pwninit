@@ -7,44 +7,51 @@ CLIBC_TARGET="${DEST}/clibc"
 PWNINIT_TARGET="${DEST}/pwninit"
 
 if [[ -L "$CLIBC_TARGET" ]]; then
-  # 仅删除符号链接
   rm -f -- "$CLIBC_TARGET"
-  echo "[*] Removed symlink: $CLIBC_TARGET"
+  echo "[*] 已删除历史 clibc 符号链接: $CLIBC_TARGET"
 elif [[ -e "$CLIBC_TARGET" ]]; then
-  # 如果用户手动把它变成普通文件，这里保守处理：不直接删，提示用户
-  echo "[!] $CLIBC_TARGET exists but is not a symlink."
-  echo "    Refusing to delete it automatically."
-  echo "    Please inspect and remove manually if desired:"
+  echo "[!] $CLIBC_TARGET 存在但不是符号链接，已保留。"
+  echo "    如需删除请手动检查："
   echo "      ls -l \"$CLIBC_TARGET\""
-  exit 1
 else
-  echo "[*] Not installed: $CLIBC_TARGET does not exist."
+  echo "[*] 历史 clibc 命令不存在: $CLIBC_TARGET"
 fi
 
 if [[ -L "$PWNINIT_TARGET" ]]; then
   rm -f -- "$PWNINIT_TARGET"
-  echo "[*] Removed symlink: $PWNINIT_TARGET"
+  echo "[*] 已删除符号链接: $PWNINIT_TARGET"
 elif [[ -e "$PWNINIT_TARGET" ]]; then
-  echo "[!] $PWNINIT_TARGET exists but is not a symlink."
-  echo "    Refusing to delete it automatically."
-  echo "    Please inspect and remove manually if desired:"
+  echo "[!] $PWNINIT_TARGET 存在但不是符号链接，已保留。"
+  echo "    如需删除请手动检查："
   echo "      ls -l \"$PWNINIT_TARGET\""
   exit 1
 else
-  echo "[*] Not installed: $PWNINIT_TARGET does not exist."
+  echo "[*] pwninit 未安装: $PWNINIT_TARGET 不存在。"
 fi
 
 # 可选：清理配置文件
-CONF="${XDG_CONFIG_HOME:-$HOME/.config}/clibc/config"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/pwninit/config"
 if [[ -f "$CONF" ]]; then
   rm -f -- "$CONF"
-  echo "[*] Removed config: $CONF"
+  echo "[*] 已删除配置: $CONF"
 fi
 
-CONF_LOCAL="${ROOT}/etc/clibc.conf"
+CONF_OLD="${XDG_CONFIG_HOME:-$HOME/.config}/clibc/config"
+if [[ -f "$CONF_OLD" ]]; then
+  rm -f -- "$CONF_OLD"
+  echo "[*] 已删除历史配置: $CONF_OLD"
+fi
+
+CONF_LOCAL="${ROOT}/etc/pwninit.conf"
 if [[ -f "$CONF_LOCAL" ]]; then
   rm -f -- "$CONF_LOCAL"
-  echo "[*] Removed local config: $CONF_LOCAL"
+  echo "[*] 已删除本地配置: $CONF_LOCAL"
 fi
 
-echo "[*] Uninstall complete."
+CONF_LOCAL_OLD="${ROOT}/etc/clibc.conf"
+if [[ -f "$CONF_LOCAL_OLD" ]]; then
+  rm -f -- "$CONF_LOCAL_OLD"
+  echo "[*] 已删除历史本地配置: $CONF_LOCAL_OLD"
+fi
+
+echo "[*] 卸载完成。"

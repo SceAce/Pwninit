@@ -20,16 +20,16 @@ clibc_prepare_cache_dir_docker() {
   fi
 
   local fallback="/tmp/clibc-cache/$fallback_name"
-  mkdir -p -- "$fallback" || clibc_die "Cannot create fallback cache dir: $fallback"
+  mkdir -p -- "$fallback" || clibc_die "无法创建备用缓存目录: $fallback"
   local fallback_probe="$fallback/.clibc-write-test.$$"
   if touch -- "$fallback_probe" >/dev/null 2>&1; then
     rm -f -- "$fallback_probe"
-    clibc_warn "Cannot write cache dir '$preferred', fallback to '$fallback'"
+    clibc_warn "无法写入缓存目录 '$preferred'，回退到 '$fallback'"
     printf '%s\n' "$fallback"
     return 0
   fi
 
-  clibc_die "Cannot create writable cache dir: preferred='$preferred' fallback='$fallback'"
+  clibc_die "无法创建可写缓存目录: preferred='$preferred' fallback='$fallback'"
 }
 
 clibc_docker_guess_suite_from_series() {
@@ -59,17 +59,17 @@ clibc_mode_docker_from_elf_ref() {
 
   elf_real="$(clibc_realpath "$elf_ref")"
   if ! declare -F clibc_ubuntu_guess_version_from_elf >/dev/null 2>&1; then
-    clibc_die "Docker auto mode requires clibc_ubuntu_guess_version_from_elf helper."
+    clibc_die "Docker 自动模式需要 clibc_ubuntu_guess_version_from_elf 辅助函数。"
   fi
   inferred_ver="$(clibc_ubuntu_guess_version_from_elf "$elf_real" || true)"
-  [[ -n "$inferred_ver" ]] || clibc_die "Docker mode: cannot infer version from ELF reference: $elf_real"
+  [[ -n "$inferred_ver" ]] || clibc_die "Docker 模式：无法从 ELF 文件推断版本: $elf_real"
 
   if declare -F clibc_glibc_series_from_version_str >/dev/null 2>&1; then
     series="$(clibc_glibc_series_from_version_str "$inferred_ver" || true)"
   else
     series=""
   fi
-  [[ -n "$series" ]] || clibc_die "Docker mode: inferred version is invalid: $inferred_ver"
+  [[ -n "$series" ]] || clibc_die "Docker 模式：推断出的版本无效: $inferred_ver"
 
   suite="$(clibc_docker_guess_suite_from_series "$series")"
   pkg_expr="libc6"
@@ -77,7 +77,7 @@ clibc_mode_docker_from_elf_ref() {
     pkg_expr="libc6=$inferred_ver"
   fi
 
-  clibc_log "Docker mode inferred from ELF reference: $elf_real -> version=$inferred_ver suite=$suite"
+  clibc_log "Docker 模式从 ELF 推断版本: $elf_real -> version=$inferred_ver suite=$suite"
 
   tmp_ctx="$(mktemp -d /tmp/clibc-docker-auto.XXXXXX)"
   dockerfile="$tmp_ctx/Dockerfile"
@@ -108,21 +108,21 @@ clibc_mode_docker_impl() {
   clibc_require_cmd docker mktemp
 
   dockerfile="$(clibc_realpath "$dockerfile")"
-  [[ -f "$dockerfile" ]] || clibc_die "Docker mode: Dockerfile not found: $dockerfile"
+  [[ -f "$dockerfile" ]] || clibc_die "Docker 模式：Dockerfile 不存在: $dockerfile"
 
   if [[ -n "$context" ]]; then
     context="$(clibc_realpath "$context")"
   else
     context="$(dirname -- "$dockerfile")"
   fi
-  [[ -d "$context" ]] || clibc_die "Docker mode: build context not found: $context"
+  [[ -d "$context" ]] || clibc_die "Docker 模式：构建上下文目录不存在: $context"
 
   local cache_root
   cache_root="$(clibc_prepare_cache_dir_docker "$(clibc_docker_cache_dir)" "Docker_Download")"
-  clibc_log "Docker library cache: $cache_root"
+  clibc_log "Docker 库缓存目录: $cache_root"
 
   local image_id
-  clibc_log "Building image from Dockerfile: $dockerfile"
+  clibc_log "正在根据 Dockerfile 构建镜像: $dockerfile"
   clibc_debug "docker context: $context"
   if clibc_is_debug; then
     local iidfile
@@ -130,14 +130,14 @@ clibc_mode_docker_impl() {
     clibc_debug "docker build --progress=plain --iidfile $iidfile -f $dockerfile $context"
     if ! docker build --progress=plain --iidfile "$iidfile" -f "$dockerfile" "$context"; then
       rm -f -- "$iidfile"
-      clibc_die "Docker mode: docker build failed (interrupted or build error)"
+      clibc_die "Docker 模式：docker build 失败（可能被中断或构建出错）"
     fi
     image_id="$(cat -- "$iidfile" 2>/dev/null || true)"
     rm -f -- "$iidfile"
   else
-    image_id="$(docker build -q -f "$dockerfile" "$context")" || clibc_die "Docker mode: docker build failed"
+    image_id="$(docker build -q -f "$dockerfile" "$context")" || clibc_die "Docker 模式：docker build 失败"
   fi
-  [[ -n "$image_id" ]] || clibc_die "Docker mode: empty image id from docker build"
+  [[ -n "$image_id" ]] || clibc_die "Docker 模式：docker build 返回了空镜像 ID"
   clibc_debug "docker image id: $image_id"
 
   local image_key cache_dir cache_rootfs cache_ready
@@ -147,10 +147,10 @@ clibc_mode_docker_impl() {
   cache_ready="$cache_dir/.ready"
 
   if [[ -f "$cache_ready" && -d "$cache_rootfs" ]]; then
-    clibc_log "Using cached Docker libraries: $cache_dir"
+    clibc_log "使用已缓存的 Docker 库: $cache_dir"
     cp -a -- "$cache_rootfs"/. "$local_libs"/
     clibc_mode_d "$local_libs" "$local_libs"
-    SELECTED_VERSION="Dockerfile Mode ($(basename -- "$dockerfile"))"
+    SELECTED_VERSION="Dockerfile 模式 ($(basename -- "$dockerfile"))"
     return 0
   fi
 
@@ -160,7 +160,7 @@ clibc_mode_docker_impl() {
     docker create "$image_id" 2>/dev/null ||
       docker create "$image_id" sh -c 'true' 2>/dev/null ||
       docker create "$image_id" /bin/true 2>/dev/null
-  )" || clibc_die "Docker mode: docker create failed"
+  )" || clibc_die "Docker 模式：docker create 失败"
   clibc_debug "container id: $cid"
   tmp="$(mktemp -d /tmp/clibc-docker.XXXXXX)"
   rootfs="$tmp/rootfs"
@@ -184,7 +184,7 @@ clibc_mode_docker_impl() {
 
   [[ "$copied" -eq 1 ]] || {
     rm -rf -- "$tmp"
-    clibc_die "Docker mode: no library directories copied from container"
+    clibc_die "Docker 模式：没有从容器中复制到任何库目录"
   }
 
   rm -rf -- "$cache_dir"
@@ -192,12 +192,12 @@ clibc_mode_docker_impl() {
   cp -a -- "$rootfs"/. "$cache_rootfs"/
   touch -- "$cache_ready"
 
-  clibc_log "Copying Docker libraries into $local_libs ..."
+  clibc_log "复制 Docker 库到: $local_libs"
   cp -a -- "$cache_rootfs"/. "$local_libs"/
   rm -rf -- "$tmp"
 
   clibc_mode_d "$local_libs" "$local_libs"
-  SELECTED_VERSION="Dockerfile Mode ($(basename -- "$dockerfile"))"
+  SELECTED_VERSION="Dockerfile 模式 ($(basename -- "$dockerfile"))"
 }
 
 # 参数:

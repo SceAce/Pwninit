@@ -165,16 +165,16 @@ clibc_prepare_cache_dir_ubuntu() {
   fi
 
   local fallback="/tmp/clibc-cache/$fallback_name"
-  mkdir -p -- "$fallback" || clibc_die "Cannot create fallback cache dir: $fallback"
+  mkdir -p -- "$fallback" || clibc_die "无法创建备用缓存目录: $fallback"
   local fallback_probe="$fallback/.clibc-write-test.$$"
   if touch -- "$fallback_probe" >/dev/null 2>&1; then
     rm -f -- "$fallback_probe"
-    clibc_warn "Cannot write cache dir '$preferred', fallback to '$fallback'"
+    clibc_warn "无法写入缓存目录 '$preferred'，回退到 '$fallback'"
     printf '%s\n' "$fallback"
     return 0
   fi
 
-  clibc_die "Cannot create writable cache dir: preferred='$preferred' fallback='$fallback'"
+  clibc_die "无法创建可写缓存目录: preferred='$preferred' fallback='$fallback'"
 }
 
 clibc_download_file() {
@@ -212,7 +212,7 @@ clibc_download_file() {
     fi
     return $?
   fi
-  clibc_die "Ubuntu mode requires curl or wget to download packages"
+  clibc_die "Ubuntu 模式需要 curl 或 wget 下载包"
 }
 
 clibc_download_text() {
@@ -249,7 +249,7 @@ clibc_download_text() {
     fi
     return $?
   fi
-  clibc_die "Ubuntu mode requires curl or wget"
+  clibc_die "Ubuntu 模式需要 curl 或 wget"
 }
 
 clibc_trim_trailing_slash() {
@@ -311,7 +311,7 @@ clibc_ubuntu_resolve_version_refs() {
   [[ -n "$file" ]] && refs+=("$ddeb_pool/$file")
 
   if [[ "${#refs[@]}" -eq 0 ]]; then
-    clibc_die "Ubuntu mode: cannot resolve version prefix '$ver' for arch '$deb_arch'. Try full version (e.g. 2.39-0ubuntu8.6) or direct deb URL/path."
+    clibc_die "Ubuntu 模式：无法解析版本前缀 '$ver' (arch=$deb_arch)。请尝试完整版本（如 2.39-0ubuntu8.6）或直接传 deb URL/路径。"
   fi
   clibc_debug "resolved refs: ${refs[*]}"
 
@@ -340,8 +340,8 @@ clibc_mode_ubuntu() {
       local elf_ref inferred_ver
       elf_ref="$(clibc_realpath "$1")"
       inferred_ver="$(clibc_ubuntu_guess_version_from_elf "$elf_ref" || true)"
-      [[ -n "$inferred_ver" ]] || clibc_die "Ubuntu mode: cannot infer version from ELF reference: $elf_ref"
-      clibc_log "Ubuntu mode inferred version from ELF reference: $elf_ref -> $inferred_ver"
+      [[ -n "$inferred_ver" ]] || clibc_die "Ubuntu 模式：无法从 ELF 文件推断版本: $elf_ref"
+      clibc_log "Ubuntu 模式从 ELF 推断版本: $elf_ref -> $inferred_ver"
       while IFS= read -r ref; do
         [[ -n "$ref" ]] && refs+=("$ref")
       done < <(clibc_ubuntu_resolve_version_refs "$inferred_ver" "$deb_arch")
@@ -356,7 +356,7 @@ clibc_mode_ubuntu() {
   local proxy_for_log
   proxy_for_log="$(clibc_effective_proxy "https://archive.ubuntu.com")"
   if [[ -n "$proxy_for_log" ]]; then
-    clibc_log "Ubuntu mode proxy enabled: $proxy_for_log"
+    clibc_log "Ubuntu 模式已启用代理: $proxy_for_log"
   fi
 
   local cache_root cache_bucket cache_dir
@@ -364,7 +364,7 @@ clibc_mode_ubuntu() {
   cache_bucket="$(clibc_ubuntu_cache_bucket_from_refs "$deb_arch" "${refs[@]}")"
   cache_dir="$cache_root/$cache_bucket"
   mkdir -p -- "$cache_dir/pkgs"
-  clibc_log "Ubuntu package cache: $cache_dir"
+  clibc_log "Ubuntu 包缓存目录: $cache_dir"
 
   local tmp pkg_dir ext_dir
   tmp="$(mktemp -d /tmp/clibc-ubuntu.XXXXXX)"
@@ -377,18 +377,18 @@ clibc_mode_ubuntu() {
   for ref in "${refs[@]}"; do
     pkg=""
     if clibc_is_http_url "$ref"; then
-      clibc_is_ubuntu_official_url "$ref" || clibc_die "Ubuntu mode only allows ubuntu.com URLs: $ref"
+      clibc_is_ubuntu_official_url "$ref" || clibc_die "Ubuntu 模式只允许 ubuntu.com 官方 URL: $ref"
       cached_pkg="$cache_dir/pkgs/$(basename -- "${ref%%\?*}")"
       if [[ -f "$cached_pkg" ]] && dpkg-deb -I "$cached_pkg" >/dev/null 2>&1; then
-        clibc_log "Using cached Ubuntu package: $cached_pkg"
+        clibc_log "使用已缓存的 Ubuntu 包: $cached_pkg"
       else
-        clibc_log "Downloading Ubuntu package: $ref"
+        clibc_log "正在下载 Ubuntu 包: $ref"
         if ! clibc_download_file "$ref" "$cached_pkg"; then
-          clibc_warn "Download to cache failed: $cached_pkg"
+          clibc_warn "下载到缓存失败: $cached_pkg"
           tmp_pkg="$pkg_dir/$(basename -- "${ref%%\?*}")"
-          clibc_warn "Retry download to temp: $tmp_pkg"
+          clibc_warn "重试下载到临时文件: $tmp_pkg"
           if ! clibc_download_file "$ref" "$tmp_pkg"; then
-            clibc_warn "Download failed: $ref"
+            clibc_warn "下载失败: $ref"
             rm -f -- "$tmp_pkg"
             continue
           fi
@@ -403,33 +403,33 @@ clibc_mode_ubuntu() {
       fi
     else
       [[ -f "$ref" ]] || {
-        clibc_warn "Skip missing package path: $ref"
+        clibc_warn "跳过不存在的包路径: $ref"
         continue
       }
       pkg="$(clibc_realpath "$ref")"
 
       cached_pkg="$cache_dir/pkgs/$(basename -- "$pkg")"
       if [[ -f "$cached_pkg" ]] && dpkg-deb -I "$cached_pkg" >/dev/null 2>&1; then
-        clibc_log "Using cached Ubuntu package: $cached_pkg"
+        clibc_log "使用已缓存的 Ubuntu 包: $cached_pkg"
         pkg="$cached_pkg"
       elif [[ "$pkg" != "$cached_pkg" ]]; then
         clibc_debug "Copy local package to cache: $pkg -> $cached_pkg"
         if cp -f -- "$pkg" "$cached_pkg"; then
           pkg="$cached_pkg"
         else
-          clibc_warn "Copy local package to cache failed, use source directly: $pkg"
+          clibc_warn "复制本地包到缓存失败，直接使用源文件: $pkg"
         fi
       fi
     fi
 
     if ! dpkg-deb -I "$pkg" >/dev/null 2>&1; then
-      clibc_warn "Skip invalid deb package: $pkg"
+      clibc_warn "跳过无效 deb 包: $pkg"
       continue
     fi
 
-    clibc_log "Extracting package: $pkg"
+    clibc_log "正在解包: $pkg"
     dpkg-deb -x "$pkg" "$ext_dir" >/dev/null 2>&1 || {
-      clibc_warn "Skip package extraction failure: $pkg"
+      clibc_warn "跳过解包失败的包: $pkg"
       continue
     }
     extracted_count=$((extracted_count + 1))
@@ -437,13 +437,13 @@ clibc_mode_ubuntu() {
 
   [[ "$extracted_count" -gt 0 ]] || {
     rm -rf -- "$tmp"
-    clibc_die "Ubuntu mode: no valid package extracted"
+    clibc_die "Ubuntu 模式：没有成功解包任何有效包"
   }
 
-  clibc_log "Copying extracted files into $local_libs ..."
+  clibc_log "复制解包文件到: $local_libs"
   cp -a -- "$ext_dir"/. "$local_libs"/
   rm -rf -- "$tmp"
 
   clibc_mode_d "$local_libs" "$local_libs"
-  SELECTED_VERSION="Ubuntu Package Mode"
+  SELECTED_VERSION="Ubuntu 包模式"
 }

@@ -5,7 +5,7 @@ set -euo pipefail
 : "${CLIBC_ROOT:=$PWNINIT_ROOT}"
 
 # shellcheck source=/dev/null
-source "$PWNINIT_ROOT/lib/clibc/core.sh"
+source "$PWNINIT_ROOT/lib/pwninit_libc/core.sh"
 
 PWNINIT_BLUE='\033[0;34m'
 PWNINIT_GREEN='\033[0;32m'
@@ -23,28 +23,40 @@ pwninit_die() {
 
 pwninit_usage() {
   cat <<'EOF'
-Usage:
-  pwninit [options] <binary> [clibc_args...]
+用法:
+  pwninit --version
+  pwninit --doctor <binary>
+  pwninit --restore <binary>
+  pwninit --list-backups <binary>
+  pwninit [options] <binary> [libc_args...]
 
-Options:
-  --debug            Enable verbose clibc debug logs
-  --skip-venv-check  Skip Python virtualenv check
-  --skip-checksec    Skip checksec step
-  --skip-exp         Do not create exp.py
-  --force-exp        Overwrite exp.py if it already exists
-  --only-init        Run init steps only (ignore clibc_args)
-  --only-libc        Run clibc patch steps only (requires clibc_args)
-  -h, --help         Show this help
+选项:
+  --version          显示当前实际使用的脚本路径
+  --doctor <binary> 诊断已经 patch 的二进制为什么不能运行
+  --restore <binary> 从最近一次备份恢复二进制
+  --list-backups <binary> 列出该二进制的备份
+  --debug            开启 libc 切换详细调试日志
+  --skip-venv-check  跳过 Python 虚拟环境提示
+  --skip-checksec    跳过 checksec
+  --skip-exp         不生成 exp.py
+  --force-exp        如果 exp.py 已存在则覆盖
+  --only-init        只做初始化，不执行 libc patch
+  --only-libc        只执行 libc patch，需要提供 libc 参数
+  -h, --help         显示帮助
 
-clibc_args:
-  -M|--manual <libs_dir>
-  -W|--two [--auto-missing] <ld> <libc> [ext...]
-  -U|--ubuntu <ver|deb_url|deb_path> [...]
-  -D|--docker <dockerfile_path> [context]
-  <ver> (glibc-all-in-one mode)
+libc 参数:
+  --libc <libc_file>                              只给 libc，自动从 glibc-all-in-one 查找 ld
+  <libc_file>                                     同上，自动识别本地 libc 文件
+  -M|--manual <libs_dir>                         扫描整个依赖目录
+  -W|--two [--auto-missing] <ld> <libc> [ext...] 手动指定 ld/libc，可附加其他库
+  -U|--ubuntu <ver|deb_url|deb_path> [...]       从 Ubuntu 包提取依赖
+  -D|--docker <dockerfile_path> [context]        从 Docker 镜像提取依赖
+  <ver>                                          glibc-all-in-one 版本
 
-Examples:
+示例:
   pwninit ./pwn
+  pwninit ./pwn --libc ./libc.so.6
+  pwninit ./pwn ./libc.so.6
   pwninit ./pwn -U 2.39
   pwninit --skip-venv-check ./pwn -M ./libs
   pwninit --only-libc ./pwn -W --auto-missing ./ld-linux-x86-64.so.2 ./libc.so.6
@@ -55,11 +67,11 @@ EOF
 
 pwninit_check_venv() {
   if [[ -n "${VIRTUAL_ENV:-}" ]]; then
-    pwninit_info "Virtualenv: $(basename -- "$VIRTUAL_ENV")"
+    pwninit_info "Python 虚拟环境: $(basename -- "$VIRTUAL_ENV")"
     return 0
   fi
-  pwninit_warn "Not in virtualenv, continue anyway."
-  pwninit_warn "Tip: activate your env if you need pwntools/checksec from that env."
+  pwninit_warn "当前不在 Python 虚拟环境中，将继续执行。"
+  pwninit_warn "提示：如果你依赖虚拟环境里的 pwntools/checksec，请先激活环境。"
   return 0
 }
 
@@ -107,7 +119,7 @@ pwninit_run_checksec() {
           pwninit_warn "Python pwntools checksec fallback returned non-zero"
       fi
     else
-      pwninit_warn "checksec not found (tried venv/global checksec, pwn, and python pwnlib)."
+      pwninit_warn "未找到 checksec（已尝试虚拟环境/全局 checksec、pwn、python pwnlib）。"
     fi
   fi
   printf '==================================\n'
@@ -134,7 +146,7 @@ pwninit_generate_exp() {
   arch="$(pwninit_detect_pwntools_arch "$binary")"
 
   if [[ -f "$output" && "$force" -ne 1 ]]; then
-    pwninit_warn "exp.py already exists, skipped (use --force-exp to overwrite)."
+    pwninit_warn "exp.py 已存在，已跳过（使用 --force-exp 可覆盖）。"
     return 0
   fi
 
@@ -186,13 +198,14 @@ def pulsh():
   sleep(0.5)
 #  [+] ========== Exploit 开始 ========== [+]
 def exp():
+  pass
 
 exp()
 itr()
 EOF
 
   chmod +x -- "$output"
-  pwninit_ok "Generated exp.py"
+  pwninit_ok "已生成 exp.py"
 }
 
 pwninit_main() {
@@ -204,6 +217,36 @@ pwninit_main() {
   local only_init=0
   local only_libc=0
   local binary=""
+
+  case "${1:-}" in
+    --version)
+      printf 'pwninit 根目录: %s\n' "$PWNINIT_ROOT"
+      printf '内部 libc 模块根目录: %s\n' "$CLIBC_ROOT"
+      if command -v pwninit >/dev/null 2>&1; then
+        printf 'PATH 中的 pwninit: %s\n' "$(command -v pwninit)"
+        printf 'pwninit 实际指向: %s\n' "$(readlink -f -- "$(command -v pwninit)" 2>/dev/null || true)"
+      fi
+      return 0
+      ;;
+    --doctor)
+      shift
+      [[ $# -eq 1 ]] || pwninit_die "--doctor 需要且只需要一个参数: <binary>"
+      clibc_doctor_runtime "$1"
+      return 0
+      ;;
+    --restore)
+      shift
+      [[ $# -eq 1 ]] || pwninit_die "--restore 需要且只需要一个参数: <binary>"
+      clibc_backup_restore_latest "$1"
+      return 0
+      ;;
+    --list-backups)
+      shift
+      [[ $# -eq 1 ]] || pwninit_die "--list-backups 需要且只需要一个参数: <binary>"
+      clibc_backup_list "$1"
+      return 0
+      ;;
+  esac
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -244,7 +287,7 @@ pwninit_main() {
       break
       ;;
     -*)
-      pwninit_die "Unknown option before binary: $1"
+      pwninit_die "二进制文件参数前存在未知选项: $1"
       ;;
     *)
       binary="$1"
@@ -259,16 +302,17 @@ pwninit_main() {
     return 1
   }
 
-  [[ "$only_init" -eq 1 && "$only_libc" -eq 1 ]] && pwninit_die "--only-init and --only-libc cannot be used together."
-  [[ -f "$binary" ]] || pwninit_die "Binary not found: $binary"
+  [[ "$only_init" -eq 1 && "$only_libc" -eq 1 ]] && pwninit_die "--only-init 和 --only-libc 不能同时使用。"
+  [[ -f "$binary" ]] || pwninit_die "找不到二进制文件: $binary"
   if [[ "$debug_mode" -eq 1 ]]; then
     export CLIBC_DEBUG=1
-    pwninit_info "Debug enabled (CLIBC_DEBUG=1)"
+    export PWNINIT_DEBUG=1
+    pwninit_info "已开启调试模式 (PWNINIT_DEBUG=1)"
   fi
 
   local -a libc_args=("$@")
   if [[ "$only_libc" -eq 1 && "${#libc_args[@]}" -eq 0 ]]; then
-    pwninit_die "--only-libc requires clibc_args"
+    pwninit_die "--only-libc 需要提供 libc 参数"
   fi
 
   if [[ "$only_libc" -ne 1 ]]; then
@@ -277,7 +321,7 @@ pwninit_main() {
     fi
 
     chmod +x -- "$binary"
-    pwninit_ok "Set executable: $binary"
+    pwninit_ok "已设置可执行权限: $binary"
 
     if [[ "$skip_checksec" -ne 1 ]]; then
       pwninit_run_checksec "$binary"
@@ -288,11 +332,11 @@ pwninit_main() {
   fi
 
   if [[ "$only_init" -ne 1 && "${#libc_args[@]}" -gt 0 ]]; then
-    pwninit_info "Running clibc flow: ${libc_args[*]}"
+    pwninit_info "执行 libc 切换流程: ${libc_args[*]}"
     clibc_main "$binary" "${libc_args[@]}"
   elif [[ "$only_init" -eq 1 ]]; then
-    pwninit_info "Init only mode, clibc skipped."
+    pwninit_info "仅初始化模式，已跳过 libc 切换。"
   fi
 
-  pwninit_ok "Done."
+  pwninit_ok "完成。"
 }

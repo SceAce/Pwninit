@@ -5,12 +5,31 @@ clibc_patch_binary() {
   local bin="$1" ld="$2" rpath="$3"
 
   clibc_log "--------------------------------------"
-  clibc_log "Target: $bin"
+  clibc_log "目标文件: $bin"
   clibc_log "LD:     $ld"
   clibc_log "RPATH:  $rpath"
   clibc_log "--------------------------------------"
 
   patchelf --set-interpreter "$ld" --force-rpath --set-rpath "$rpath" "$bin"
+}
+
+clibc_normalize_runtime_permissions() {
+  local bin="$1"
+  local ld="$2"
+  local libs_dir="$3"
+
+  chmod u+x -- "$bin" 2>/dev/null || clibc_warn "保持目标可执行权限失败: $bin"
+
+  if [[ -d "$libs_dir" ]]; then
+    find "$libs_dir" -type d -exec chmod u+rwx {} + 2>/dev/null ||
+      clibc_warn "规范化部分库目录权限失败: $libs_dir"
+    find "$libs_dir" -type f -name '*.so*' -exec chmod u+rw {} + 2>/dev/null ||
+      clibc_warn "规范化部分共享库权限失败: $libs_dir"
+  fi
+
+  if [[ -e "$ld" ]]; then
+    chmod u+rx -- "$ld" 2>/dev/null || clibc_warn "设置解释器可执行权限失败: $ld"
+  fi
 }
 
 clibc_warn_needed_path_entries() {
@@ -22,13 +41,13 @@ clibc_warn_needed_path_entries() {
     needed="$(awk -F'[][]' '{print $2}' <<<"$line")"
     [[ -n "$needed" ]] || continue
     if [[ "$needed" == */* ]]; then
-      clibc_warn "NEEDED contains path '$needed' in $bin; this can bypass RPATH."
+      clibc_warn "NEEDED 中包含路径 '$needed' ($bin)，这可能绕过 RPATH。"
       found=1
     fi
   done < <(readelf -d -- "$bin" 2>/dev/null | grep NEEDED || true)
 
   if [[ "$found" -eq 1 ]]; then
-    clibc_warn "Tip: use patchelf --replace-needed '<path>' '<soname>' to normalize path-like NEEDED entries."
+    clibc_warn "建议使用 patchelf --replace-needed '<path>' '<soname>' 规范化带路径的 NEEDED 条目。"
   fi
 }
 
@@ -37,12 +56,12 @@ clibc_fix_libc_symlink() {
   local libc_file="$2"
   local libs_real libc_real libc_rel
 
-  [[ -e "$libc_file" ]] || clibc_die "libc file missing for symlink fix: $libc_file"
+  [[ -e "$libc_file" ]] || clibc_die "修复 libc 软链接时发现 libc 文件不存在: $libc_file"
   libs_real="$(clibc_realpath "$libs_dir")"
   libc_real="$(clibc_realpath "$libc_file")"
 
   if [[ "$libc_real" != "$libs_real"/* ]]; then
-    clibc_warn "libc is outside libs dir, skip symlink fix: $libc_real"
+    clibc_warn "libc 不在 libs 目录内，跳过软链接修复: $libc_real"
     return 0
   fi
 
@@ -50,13 +69,13 @@ clibc_fix_libc_symlink() {
 
   # 目标已经是 libs/libc.so.6 自身，跳过避免自引用链接
   if [[ "$libc_rel" == "libc.so.6" ]]; then
-    clibc_log "libc is already libc.so.6; skip symlink fix."
+    clibc_log "libc 已经是 libc.so.6，跳过软链接修复。"
     return 0
   fi
 
   rm -f -- "$libs_real/libc.so.6"
   ln -sf -- "$libc_rel" "$libs_real/libc.so.6"
-  clibc_log "Fixed link: libs/libc.so.6 -> $libc_rel"
+  clibc_log "已修复链接: libs/libc.so.6 -> $libc_rel"
 }
 
 clibc_binary_needed_libs_local() {
@@ -72,7 +91,7 @@ clibc_fix_needed_soname_links() {
   local libs_real
 
   if ! command -v readelf >/dev/null 2>&1; then
-    clibc_warn "readelf not found; skip generic soname link fix."
+    clibc_warn "未找到 readelf，跳过通用 soname 链接修复。"
     return 0
   fi
 
@@ -98,9 +117,9 @@ clibc_fix_needed_soname_links() {
     [[ -n "$rel" && "$rel" != "$candidate_real" ]] || continue
 
     ln -sfn -- "$rel" "$libs_real/$soname"
-    clibc_log "Fixed link: libs/$soname -> $rel"
+    clibc_log "已修复链接: libs/$soname -> $rel"
     fixed=$((fixed + 1))
   done < <(clibc_binary_needed_libs_local "$bin")
 
-  clibc_debug "Generic soname links fixed: $fixed"
+  clibc_debug "已修复通用 soname 链接数量: $fixed"
 }

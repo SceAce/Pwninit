@@ -22,6 +22,6 @@ clibc_die() {
 clibc_require_cmd() {
   local c
   for c in "$@"; do
-    command -v "$c" >/dev/null 2>&1 || clibc_die "Missing command: $c"
+    command -v "$c" >/dev/null 2>&1 || clibc_die "缺少依赖命令: $c"
   done
 }

@@ -49,21 +49,21 @@ clibc_aio_pick_candidate() {
   fi
 
   if [[ -t 0 && -t 1 ]]; then
-    clibc_log "Multiple glibc versions matched:"
+    clibc_log "匹配到多个 glibc 版本:"
     for idx in "${!_versions_ref[@]}"; do
       printf '  %d) %s [%s]\n' "$((idx + 1))" "${_versions_ref[$idx]}" "${_sources_ref[$idx]}"
     done
     while true; do
-      read -r -p "Select (1-${count}): " selection || true
+      read -r -p "请选择 (1-${count}): " selection || true
       if [[ "$selection" =~ ^[0-9]+$ ]] && (( selection >= 1 && selection <= count )); then
         break
       fi
-      clibc_warn "Invalid selection: '$selection'"
+      clibc_warn "选择无效: '$selection'"
     done
     selection=$((selection - 1))
   else
     selection=0
-    clibc_warn "Multiple versions matched in non-interactive mode, auto-select first: ${_versions_ref[0]}"
+    clibc_warn "非交互模式下匹配到多个版本，自动选择第一个: ${_versions_ref[0]}"
   fi
 
   printf -v "$out_source_var" '%s' "${_sources_ref[$selection]}"
@@ -85,11 +85,11 @@ clibc_mode_aio() {
   local -a candidate_versions=()
   local item
 
-  [[ -d "$aio" ]] || clibc_die "AIO directory not found: $aio"
-  [[ -f "$list_file" || -f "$old_list_file" ]] || clibc_die "AIO lists not found: list='$list_file' old_list='$old_list_file'"
+  [[ -d "$aio" ]] || clibc_die "AIO 目录不存在: $aio"
+  [[ -f "$list_file" || -f "$old_list_file" ]] || clibc_die "AIO 版本列表不存在: list='$list_file' old_list='$old_list_file'"
 
   mapfile -t candidates < <(clibc_aio_collect_candidates "$list_file" "$old_list_file" "$arch_dir" "$ver")
-  [[ "${#candidates[@]}" -gt 0 ]] || clibc_die "Version '$ver' ($arch_dir) not found in glibc-all-in-one list"
+  [[ "${#candidates[@]}" -gt 0 ]] || clibc_die "glibc-all-in-one 列表中找不到版本 '$ver' ($arch_dir)"
 
   for item in "${candidates[@]}"; do
     candidate_sources+=("${item%%$'\t'*}")
@@ -99,7 +99,7 @@ clibc_mode_aio() {
   clibc_aio_pick_candidate candidate_sources candidate_versions source_kind SELECTED_VERSION
   [[ "$source_kind" == "old_list" ]] && use_old_list=1
 
-  [[ -n "$SELECTED_VERSION" ]] || clibc_die "Version '$ver' ($arch_dir) not found in glibc-all-in-one list"
+  [[ -n "$SELECTED_VERSION" ]] || clibc_die "glibc-all-in-one 列表中找不到版本 '$ver' ($arch_dir)"
 
   RPATH_DIR="$libs_dir/$SELECTED_VERSION"
   LD_FILE="$RPATH_DIR/$default_ld"
@@ -113,14 +113,14 @@ clibc_mode_aio() {
       elif [[ -x "$aio/download_old" ]]; then
         downloader="$aio/download_old"
       else
-        clibc_warn "old_list matched but old_download not found, fallback to download"
+        clibc_warn "匹配到 old_list，但 old_download 不存在，回退使用 download"
       fi
     fi
 
-    [[ -x "$downloader" ]] || clibc_die "AIO download helper not executable: $downloader"
-    clibc_log "Downloading $SELECTED_VERSION ..."
+    [[ -x "$downloader" ]] || clibc_die "AIO 下载脚本不可执行: $downloader"
+    clibc_log "正在下载 $SELECTED_VERSION ..."
     (cd "$aio" && "./$(basename -- "$downloader")" "$SELECTED_VERSION")
   fi
 
-  [[ -f "$LD_FILE" && -f "$LIBC_FILE" ]] || clibc_die "AIO missing files: ld='$LD_FILE' libc='$LIBC_FILE'"
+  [[ -f "$LD_FILE" && -f "$LIBC_FILE" ]] || clibc_die "AIO 缺少文件: ld='$LD_FILE' libc='$LIBC_FILE'"
 }

@@ -17,6 +17,6 @@ clibc_detect_arch() {
     printf -v "$out_arch" '%s' "amd64"
     printf -v "$out_ld" '%s' "ld-linux-x86-64.so.2"
   else
-    clibc_die "Unsupported ELF: $info"
+    clibc_die "不支持的 ELF 类型: $info"
   fi
 }

@@ -6,8 +6,8 @@ clibc_realpath() {
 }
 
 clibc_ensure_elf() {
-  [[ -f "$1" ]] || clibc_die "No such file: $1"
+  [[ -f "$1" ]] || clibc_die "文件不存在: $1"
   local info
   info="$(file -b -- "$1")"
-  [[ "$info" == *"ELF "* ]] || clibc_die "Not an ELF: $1"
+  [[ "$info" == *"ELF "* ]] || clibc_die "不是 ELF 文件: $1"
 }
