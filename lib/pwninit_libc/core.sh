@@ -177,8 +177,9 @@ clibc_usage() {
 libc 参数:
   -L|--list
   <bin> -L|--list
-  <bin> --libc <libc_file>                            # 只给 libc，自动从 glibc-all-in-one 查找 ld
-  <bin> <libc_file>                                   # 同上，自动识别本地 libc 文件
+  <bin> --libc <libc_file> [--libc-index N]           # 只给 libc，自动从 glibc-all-in-one 查找 ld
+  <bin> <libc_file> [--libc-index N]                  # 同上，自动识别本地 libc 文件
+  <bin> --libc <libc_file> --libc-version <片段>       # 多个匹配时按版本/目录片段选择
   <bin> <ver>                                         # AIO 模式（保留原有）
   <bin> -M|--manual <libs_dir>                        # 扫描整个依赖目录
   <bin> -W|--two [--auto-missing] <ld> <libc> [ext...] # 手动指定 ld/libc
@@ -202,6 +203,7 @@ libc 参数:
 
 示例:
   pwninit ./pwn --libc ./libc.so.6
+  pwninit ./pwn --libc ./libc.so.6 --libc-index 2
   pwninit ./pwn ./libc.so.6
   pwninit ./pwn -M ./libs
   pwninit ./pwn -W ./ld-linux-x86-64.so.2 ./libc.so.6
@@ -214,6 +216,47 @@ EOF
 clibc_is_list_flag() {
   local s="${1:-}"
   [[ "$s" == "-L" || "$s" == "--list" || "$s" == "-h" || "$s" == "--help" ]]
+}
+
+clibc_parse_libc_only_args() {
+  local -n file_ref="$1"
+  local -n choice_ref="$2"
+  shift 2
+  local parsed_file=""
+  local parsed_choice=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --libc-index|--index)
+        shift
+        [[ $# -gt 0 ]] || clibc_die "--libc-index 需要参数: <N>"
+        [[ "$1" =~ ^[0-9]+$ && "$1" -ge 1 ]] || clibc_die "--libc-index 必须是从 1 开始的数字: $1"
+        parsed_choice="$1"
+        shift
+        ;;
+      --libc-version|--aio-version)
+        shift
+        [[ $# -gt 0 && -n "$1" ]] || clibc_die "--libc-version 需要参数: <版本或目录片段>"
+        parsed_choice="$1"
+        shift
+        ;;
+      --)
+        shift
+        ;;
+      --*|-*)
+        clibc_die "单 libc 模式未知选项: $1"
+        ;;
+      *)
+        [[ -z "$parsed_file" ]] || clibc_die "单 libc 模式只能提供一个 libc 文件，多余参数: $1"
+        parsed_file="$1"
+        shift
+        ;;
+    esac
+  done
+
+  [[ -n "$parsed_file" ]] || clibc_die "单 libc 模式需要提供 <libc_file>"
+  file_ref="$parsed_file"
+  choice_ref="$parsed_choice"
 }
 
 # 这些变量作为“模块间传递结果”的全局输出
@@ -344,8 +387,9 @@ clibc_main() {
       mode_kind="two"
       ;;
     --libc|--libc-only)
-      [[ $# -eq 1 ]] || clibc_die "--libc 需要且只需要一个参数: <libc_file>"
-      clibc_mode_libc_only "$local_libs" "$arch_dir" "$default_ld" "$1"
+      local libc_file libc_choice
+      clibc_parse_libc_only_args libc_file libc_choice "$@"
+      clibc_mode_libc_only "$local_libs" "$arch_dir" "$default_ld" "$libc_file" "$libc_choice"
       mode_kind="libc_only"
       ;;
     -U|--ubuntu)
@@ -364,7 +408,9 @@ clibc_main() {
     *)
       local ver="$mode_or_ver"
       if [[ -f "$ver" ]] && clibc_is_glibc_elf_ref_file "$ver"; then
-        clibc_mode_libc_only "$local_libs" "$arch_dir" "$default_ld" "$ver"
+        local libc_file libc_choice
+        clibc_parse_libc_only_args libc_file libc_choice "$ver" "$@"
+        clibc_mode_libc_only "$local_libs" "$arch_dir" "$default_ld" "$libc_file" "$libc_choice"
         mode_kind="libc_only"
       else
         clibc_mode_aio "$arch_dir" "$default_ld" "$ver"

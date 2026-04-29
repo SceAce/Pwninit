@@ -250,6 +250,37 @@ test_single_libc_mode_from_aio() {
   ok "single libc mode from glibc-all-in-one"
 }
 
+test_single_libc_mode_selects_candidate() {
+  local case_dir="$WORK_DIR/single_libc_select"
+  local aio_dir="$case_dir/aio"
+  local src_dir="$case_dir/src"
+  local bin_index="$case_dir/true_single_index"
+  local bin_version="$case_dir/true_single_version"
+  local first="${HOST_GLIBC_SERIES}-first_${AIO_ARCH_DIR}"
+  local second="${HOST_GLIBC_SERIES}-second_${AIO_ARCH_DIR}"
+  local libc_ref="$src_dir/libc.so.6"
+
+  mkdir -p -- "$aio_dir/libs/$first" "$aio_dir/libs/$second" "$src_dir"
+  cp -- /bin/true "$bin_index"
+  cp -- /bin/true "$bin_version"
+  cp -fL -- "$HOST_LD" "$aio_dir/libs/$first/$AIO_DEFAULT_LD"
+  cp -fL -- "$HOST_LD" "$aio_dir/libs/$second/ld-second.so"
+  cp -fL -- "$HOST_LIBC" "$libc_ref"
+
+  GLIBC_AIO_DIR="$aio_dir" run_libc "$bin_index" --libc "$libc_ref" --libc-index 2
+  GLIBC_AIO_DIR="$aio_dir" run_libc "$bin_version" "$libc_ref" --libc-version second
+
+  local interp_index interp_version
+  interp_index="$(patchelf --print-interpreter "$bin_index")"
+  interp_version="$(patchelf --print-interpreter "$bin_version")"
+  assert_eq "$case_dir/libs/ld-second.so" "$interp_index" "single libc index selection mismatch"
+  assert_eq "$case_dir/libs/ld-second.so" "$interp_version" "single libc version selection mismatch"
+
+  "$bin_index" >/dev/null
+  "$bin_version" >/dev/null
+  ok "single libc mode candidate selection"
+}
+
 test_manual_mode() {
   local case_dir="$WORK_DIR/d_mode"
   local src_dir="$case_dir/src"
@@ -744,6 +775,7 @@ main() {
   test_two_mode_autofixes_swapped_order_and_bad_link
   test_auto_missing_prefers_aio
   test_single_libc_mode_from_aio
+  test_single_libc_mode_selects_candidate
   test_manual_mode
   test_manual_mode_nested_libc
   test_manual_mode_nested_extra_lib_rpath

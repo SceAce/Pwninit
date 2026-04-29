@@ -116,6 +116,26 @@ pwninit ./chall ./libc-2.35.so
 
 工具会从 `glibc-all-in-one/libs` 中按 libc 版本和架构查找对应 `ld`，然后复制 `ld/libc` 到当前题目的 `./libs` 并完成 patch。
 
+如果同一个 libc 版本匹配到多个目录，交互终端会列出候选让你选择。脚本或非交互环境下会默认选择第一个，并提示你如何显式指定。
+
+按序号选择第二个候选：
+
+```bash
+pwninit ./chall --libc ./libc.so.6 --libc-index 2
+```
+
+按版本或目录片段选择：
+
+```bash
+pwninit ./chall --libc ./libc.so.6 --libc-version 2.35-0ubuntu3.8
+```
+
+直接传 libc 文件时也可以指定：
+
+```bash
+pwninit ./chall ./libc.so.6 --libc-index 3
+```
+
 ### 4. 需要自动补齐缺失库
 
 ```bash
@@ -385,6 +405,7 @@ PWNINIT_TEST_DOCKER=1 tests/smoke.sh
 - 旧错误软链接修复
 - loader 权限修复
 - 单 libc 模式
+- 单 libc 多候选时按序号/版本选择
 - 目录扫描模式
 - 多层依赖目录 RPATH
 - 自动补齐缺失库

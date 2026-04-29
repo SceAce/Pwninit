@@ -45,8 +45,9 @@ pwninit_usage() {
   -h, --help         显示帮助
 
 libc 参数:
-  --libc <libc_file>                              只给 libc，自动从 glibc-all-in-one 查找 ld
-  <libc_file>                                     同上，自动识别本地 libc 文件
+  --libc <libc_file> [--libc-index N]             只给 libc，自动从 glibc-all-in-one 查找 ld
+  <libc_file> [--libc-index N]                    同上，自动识别本地 libc 文件
+  --libc-version <ver_or_dir_part>                多个匹配时按版本/目录片段选择
   -M|--manual <libs_dir>                         扫描整个依赖目录
   -W|--two [--auto-missing] <ld> <libc> [ext...] 手动指定 ld/libc，可附加其他库
   -U|--ubuntu <ver|deb_url|deb_path> [...]       从 Ubuntu 包提取依赖
@@ -56,6 +57,7 @@ libc 参数:
 示例:
   pwninit ./pwn
   pwninit ./pwn --libc ./libc.so.6
+  pwninit ./pwn --libc ./libc.so.6 --libc-index 2
   pwninit ./pwn ./libc.so.6
   pwninit ./pwn -U 2.39
   pwninit --skip-venv-check ./pwn -M ./libs

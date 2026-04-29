@@ -112,12 +112,16 @@ clibc_mode_libc_only_find_ld() {
   local arch_dir="$1"
   local default_ld="$2"
   local libc_src="$3"
+  local choice="${4:-${PWNINIT_LIBC_MATCH:-${PWNINIT_LIBC_INDEX:-}}}"
 
   local aio="${GLIBC_AIO_DIR:-$HOME/CTF_PWN/tools/glibc-all-in-one}"
   local libs_dir="$aio/libs"
   local inferred series
   local -a candidates=()
-  local dir ld
+  local -a exact_candidates=()
+  local -a usable_dirs=()
+  local -a usable_lds=()
+  local dir ld base idx selection
 
   [[ -d "$libs_dir" ]] || clibc_die "单 libc 模式：glibc-all-in-one libs 目录不存在: $libs_dir"
 
@@ -139,25 +143,76 @@ clibc_mode_libc_only_find_ld() {
     clibc_die "单 libc 模式：glibc-all-in-one 中找不到匹配目录 series=$series arch=$arch_dir"
   }
 
-  if [[ "${#candidates[@]}" -gt 1 ]]; then
-    clibc_warn "单 libc 模式：匹配到多个 glibc 目录，自动选择第一个: $(basename -- "${candidates[0]}")"
+  if [[ "$inferred" != "$series" ]]; then
+    for dir in "${candidates[@]}"; do
+      base="$(basename -- "$dir")"
+      [[ "$base" == *"$inferred"* ]] && exact_candidates+=("$dir")
+    done
+    if [[ "${#exact_candidates[@]}" -gt 0 ]]; then
+      candidates=("${exact_candidates[@]}")
+    fi
   fi
 
   for dir in "${candidates[@]}"; do
     ld="$dir/$default_ld"
-    if [[ -f "$ld" ]]; then
-      printf '%s\n' "$ld"
-      return 0
-    fi
-
-    ld="$(find "$dir" -maxdepth 1 -type f \( -name 'ld-*.so*' -o -name 'ld-linux*.so*' \) -print -quit 2>/dev/null || true)"
-    if [[ -n "$ld" ]]; then
-      printf '%s\n' "$ld"
-      return 0
-    fi
+    [[ -f "$ld" ]] || {
+      ld="$(find "$dir" -maxdepth 1 -type f \( -name 'ld-*.so*' -o -name 'ld-linux*.so*' \) -print -quit 2>/dev/null || true)"
+    }
+    [[ -n "$ld" && -f "$ld" ]] || continue
+    usable_dirs+=("$dir")
+    usable_lds+=("$ld")
   done
 
-  clibc_die "单 libc 模式：匹配到目录，但里面找不到 ld 文件: ${candidates[*]}"
+  [[ "${#usable_dirs[@]}" -gt 0 ]] || {
+    clibc_die "单 libc 模式：匹配到目录，但里面找不到 ld 文件: ${candidates[*]}"
+  }
+
+  idx=0
+  if [[ -n "$choice" ]]; then
+    if [[ "$choice" =~ ^[0-9]+$ ]]; then
+      [[ "$choice" -ge 1 && "$choice" -le "${#usable_dirs[@]}" ]] || {
+        clibc_warn "单 libc 模式：可选候选如下:" >&2
+        for idx in "${!usable_dirs[@]}"; do
+          clibc_warn "  $((idx + 1))) $(basename -- "${usable_dirs[$idx]}") -> $(basename -- "${usable_lds[$idx]}")" >&2
+        done
+        clibc_die "单 libc 模式：--libc-index 超出范围: $choice"
+      }
+      idx=$((choice - 1))
+    else
+      local -a matched=()
+      for idx in "${!usable_dirs[@]}"; do
+        base="$(basename -- "${usable_dirs[$idx]}")"
+        [[ "$base" == "$choice" || "$base" == *"$choice"* ]] && matched+=("$idx")
+      done
+      [[ "${#matched[@]}" -gt 0 ]] || {
+        clibc_warn "单 libc 模式：可选候选如下:" >&2
+        for idx in "${!usable_dirs[@]}"; do
+          clibc_warn "  $((idx + 1))) $(basename -- "${usable_dirs[$idx]}") -> $(basename -- "${usable_lds[$idx]}")" >&2
+        done
+        clibc_die "单 libc 模式：找不到匹配 --libc-version 的候选: $choice"
+      }
+      [[ "${#matched[@]}" -eq 1 ]] || clibc_die "单 libc 模式：--libc-version 匹配到多个候选，请使用更具体的版本片段或 --libc-index: $choice"
+      idx="${matched[0]}"
+    fi
+  elif [[ "${#usable_dirs[@]}" -gt 1 ]]; then
+    clibc_warn "单 libc 模式：匹配到多个 glibc 目录:" >&2
+    for idx in "${!usable_dirs[@]}"; do
+      clibc_warn "  $((idx + 1))) $(basename -- "${usable_dirs[$idx]}") -> $(basename -- "${usable_lds[$idx]}")" >&2
+    done
+    if [[ -t 0 ]]; then
+      read -r -p "请选择 glibc 目录序号 [1]: " selection || true
+      selection="${selection:-1}"
+      [[ "$selection" =~ ^[0-9]+$ && "$selection" -ge 1 && "$selection" -le "${#usable_dirs[@]}" ]] ||
+        clibc_die "单 libc 模式：选择无效: $selection"
+      idx=$((selection - 1))
+    else
+      idx=0
+      clibc_warn "单 libc 模式：非交互环境自动选择第一个；可用 --libc-index N 或 --libc-version <版本/目录片段> 指定。" >&2
+    fi
+  fi
+
+  clibc_log "单 libc 模式：选择 glibc 目录: $(basename -- "${usable_dirs[$idx]}")" >&2
+  printf '%s\n' "${usable_lds[$idx]}"
 }
 
 clibc_mode_libc_only() {
@@ -165,12 +220,13 @@ clibc_mode_libc_only() {
   local arch_dir="$2"
   local default_ld="$3"
   local libc_src="$4"
+  local choice="${5:-}"
   local ld_src
 
   [[ -f "$libc_src" ]] || clibc_die "单 libc 模式：libc 文件不存在: $libc_src"
   clibc_is_elf_file "$libc_src" || clibc_die "单 libc 模式：不是 ELF 文件: $libc_src"
 
-  ld_src="$(clibc_mode_libc_only_find_ld "$arch_dir" "$default_ld" "$libc_src")"
+  ld_src="$(clibc_mode_libc_only_find_ld "$arch_dir" "$default_ld" "$libc_src" "$choice")"
   clibc_mode_l "$local_libs" "$ld_src" "$libc_src"
   SELECTED_VERSION="单 libc 模式 ($(basename -- "$libc_src") + $(basename -- "$ld_src"))"
 }
