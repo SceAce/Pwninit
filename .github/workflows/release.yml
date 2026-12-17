@@ -18,9 +18,9 @@ jobs:
           - runner: ubuntu-24.04-arm
             asset: pwninit-linux-aarch64
     runs-on: ${{ matrix.runner }}
+    container: rust:slim-bullseye
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
       - name: Build
         run: cargo build --release --locked
       - name: Prepare artifacts
@@ -48,4 +48,5 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*
+          overwrite_files: true
           generate_release_notes: true
