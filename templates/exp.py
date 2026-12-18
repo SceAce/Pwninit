@@ -14,7 +14,7 @@ if args.REMOTE:
     io = remote("{{REMOTE_HOST}}", {{REMOTE_PORT}})
 else:
     io = process(binary)
-    context.terminal = [os.path.expanduser('~/.local/bin/kitty-gdb')]
+    context.terminal = ["/usr/bin/kitty","-e"
 
 # fmt: off
 # [+] ========== 常用函数定义 ========== [+]
